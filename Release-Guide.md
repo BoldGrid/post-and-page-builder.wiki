@@ -138,12 +138,58 @@ ticket**, not in any public-facing text.
 
 ---
 
+## Recovering a failed deploy
+
+If the Travis build **errors during deploy** (the build reaches `Run deployment`
+but `release.sh` fails), the tag exists on GitHub but **nothing shipped** — no SVN
+tag, no GitHub release. The most common cause is **WordPress.org SVN auth failure**:
+
+```
+Creating New Tag
+svn: E215004: Authentication failed and interactive prompting is disabled
+svn: E215004: No more credentials or we tried too many times.
+```
+
+`release.sh` aborts here *before* any `svn commit` and *before* it builds the zip,
+so the release is clean to retry once auth is fixed.
+
+**To recover:**
+
+1. **Fix the credentials** (needs Travis-admin + the wp.org account owner):
+   update the `WP_USERNAME` / `WP_PASSWORD` repository environment variables in the
+   Travis CI settings for `BoldGrid/post-and-page-builder`. (wp.org account
+   password resets are the usual reason these go stale.)
+2. **Re-run the release** — either:
+   - **Restart the build** in the Travis UI (the failed tag build's page →
+     *Restart build*). Cleanest — re-runs the same tag deploy. **OR**
+   - **Re-push the tag** to trigger a fresh build (pushing an *existing* tag is a
+     no-op, so delete and recreate it):
+     ```bash
+     git push --delete origin X.Y.Z && git tag -d X.Y.Z
+     git tag -a X.Y.Z -m "Release X.Y.Z"
+     git push origin X.Y.Z
+     ```
+3. **Verify** as in Step 4.
+
+**Manual SVN fallback** (bypasses Travis entirely — appears to be how some recent
+releases shipped; see note below): with valid wp.org SVN credentials, check out the
+plugin SVN repo, copy `trunk` → `tags/X.Y.Z`, sync `trunk` with the new release
+files (incl. updated `readme.txt`), and `svn commit`.
+
+> **Note:** WordPress.org has shown versions that have **no matching git tag**
+> (e.g. it sat at `1.27.10` while the latest git tag was `1.27.9`). That implies
+> some releases were committed to SVN **manually**, outside this tag→Travis flow —
+> likely because Travis SVN auth has been broken for a while. Confirm with the
+> release team which path is currently the source of truth.
+
+---
+
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |--------|--------------|
 | Deploy step never ran | Tag build wasn't on PHP 7.4, or the ref wasn't a tag (`on: tags: true`). |
-| SVN commit failed / auth error | `WP_USERNAME` / `WP_PASSWORD` invalid or rotated. |
-| No GitHub release / zip | `GITHUB_TOKEN` invalid or missing scopes. |
-| WordPress.org still shows old version | `readme.txt` → `Stable tag:` doesn't match the pushed tag, or the `tags/X.Y.Z` dir wasn't created. |
+| Build errors at `Run deployment` with `svn: E215004` | `WP_USERNAME` / `WP_PASSWORD` invalid or rotated — see *Recovering a failed deploy*. |
+| No GitHub release / zip | Deploy failed before `release.sh` built the zip, or `GITHUB_TOKEN` invalid/missing scopes. |
+| WordPress.org still shows old version | Deploy failed, or `readme.txt` → `Stable tag:` doesn't match the pushed tag, or the `tags/X.Y.Z` dir wasn't created. |
 | Wrong files shipped | Strip list is in `@boldgrid/wordpress-tag-sync/release.sh`, not this repo. |
